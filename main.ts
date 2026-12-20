@@ -31,10 +31,22 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
-  );
+  const dossier = buildDossier(out, caps);
+  writeFileSync(join(out, 'dossier.json'), dossier);
+  // Local verification manifest (stdout only; the dossier bytes are
+  // untouched): what was handed in, so a run can be eyeballed against the
+  // caps above without opening dossier.json. Sorted for stable diffs.
+  const manifest: string[] = [];
+  const walk = (rel: string): void => {
+    for (const e of readdirSync(join(out, rel), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = rel === '' ? e.name : `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(path);
+      else manifest.push(`  ${path} (${lstatSync(join(out, path)).size.toLocaleString('en-US')} bytes)`);
+    }
+  };
+  walk('game'); walk('screenshots');
+  console.log(`Emberwing Courier hand-in: ${manifest.length} files + dossier.json (${Buffer.byteLength(dossier).toLocaleString('en-US')} bytes) -> ${out}`);
+  console.log(manifest.join('\n'));
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The

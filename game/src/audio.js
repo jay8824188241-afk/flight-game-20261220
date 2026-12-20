@@ -26,6 +26,12 @@ export class FlightAudio {
   }
   event(name) {
     if (name === 'ring') { this.tone(880, .16); this.tone(1318, .24, 'sine', .07, .09); }
+    // A centred ("perfect") ring sounds different from a clip, so the ear
+    // learns the streak the HUD is counting.
+    if (name === 'perfect') [880, 1174, 1568].forEach((f, i) => this.tone(f, .22, 'sine', .075, i * .07));
+    // Wheels meeting the runway: a soft thump under the propeller hum.
+    if (name === 'touchdown') { this.tone(58, .28, 'sine', .16); this.tone(116, .18, 'triangle', .07, .02); }
+    if (name === 'lowfuel') { this.tone(740, .11, 'square', .04); this.tone(740, .11, 'square', .04, .16); }
     if (name === 'win') [523, 659, 784, 1046].forEach((f, i) => this.tone(f, .3, 'triangle', .08, i * .12));
     if (name === 'crash') this.tone(82, .55, 'sawtooth', .12);
     if (name === 'gear') this.tone(220, .12, 'square', .045);

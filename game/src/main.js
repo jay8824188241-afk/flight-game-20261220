@@ -13,7 +13,8 @@ const audio = new FlightAudio();
 const state = {
   world: buildWorld(), missionIndex: 0, mission: MISSIONS[0], mode: 'title',
   plane: null, ringIndex: 0, score: 0, elapsed: 0, flash: '', flashUntil: 0,
-  won: false, reason: '', events: [], demo: false, stallBeep: 0
+  won: false, reason: '', events: [], demo: false, stallBeep: 0, fuelBeep: 0,
+  ringStreak: 0, perfectRings: 0, bestRing: 0, touchdown: null, landing: null, lastDt: 0.016
 };
 state.plane = freshPlane(state.mission);
 
@@ -22,6 +23,8 @@ function reset(missionIndex = state.missionIndex, mode = 'playing') {
   state.plane = freshPlane(state.mission); state.ringIndex = 0; state.score = 0;
   state.elapsed = 0; state.flash = 'FOLLOW THE AMBER RING'; state.flashUntil = 3;
   state.won = false; state.reason = ''; state.mode = mode;
+  state.ringStreak = 0; state.perfectRings = 0; state.bestRing = 0;
+  state.touchdown = null; state.landing = null; state.events.length = 0;
 }
 function onAction(code) {
   audio.start();
@@ -54,7 +57,8 @@ if (shot) {
   if (shot === 'flight') {
     reset(0, 'playing'); pose(-160, 268, 760, .87, .05, -.26, 128);
     state.ringIndex = 1; state.score = 740; state.elapsed = 38;
-    state.flash = 'RING 1/9  +740'; state.flashUntil = 99;
+    state.ringStreak = 1; state.perfectRings = 1; state.bestRing = 740;
+    state.flash = 'PERFECT RING 1/9  +740'; state.flashUntil = 99;
   }
   if (shot === 'city') {
     reset(1, 'playing'); pose(430, 355, 1500, .62, .02, .30, 136);
@@ -71,6 +75,9 @@ if (shot) {
     reset(0, 'debrief'); pose(0, 150, -420, 0, .03, -.08, 104);
     state.ringIndex = RING_ROUTE.length; state.score = 7845; state.elapsed = 191;
     state.won = true; state.reason = 'Textbook arrival. Fuel bonus 558, smoothness 512.';
+    state.perfectRings = 4; state.bestRing = 800;
+    state.touchdown = { vertical: -1.6, offset: 3, speed: 82 };
+    state.landing = { fuelBonus: 558, smooth: 512, completion: 1200 };
     state.plane.fuel = 31; state.plane.gear = true;
   }
 }
@@ -87,6 +94,9 @@ function frame(now) {
     for (const e of state.events.splice(0)) audio.event(e);
     audio.setEngine(state.plane.throttle, state.plane.speed);
     if (state.plane.stalled && time - state.stallBeep > .8) { state.stallBeep = time; audio.event('stall'); }
+    // The HUD already flashes LOW FUEL; give it a voice every few seconds
+    // so eyes stay outside the cockpit on final approach.
+    if (state.plane.fuel < 15 && time - state.fuelBeep > 4) { state.fuelBeep = time; audio.event('lowfuel'); }
   } else if (state.demo) {
     // Gentle living backdrop behind title/debrief poses.
     state.plane.bank += Math.sin(time * .7) * .0006;

@@ -9,6 +9,7 @@ export function freshPlane(mission) {
 }
 export function stepFlight(state, input, dt) {
   const p = state.plane, m = state.mission;
+  state.lastDt = dt; // ground handling below brakes against real frame time
   if (input.throttleUp) p.throttle = clamp(p.throttle + dt * 0.55, 0, 1);
   if (input.throttleDown) p.throttle = clamp(p.throttle - dt * 0.55, 0, 1);
   const bankTarget = clamp(input.bank * 1.05, -1.05, 1.05);
@@ -41,10 +42,22 @@ function checkRing(state) {
   const d = Math.hypot(p.x - ring[0], p.y - ring[1], p.z - ring[2]);
   if (d < 58) {
     const centred = Math.max(0, 1 - d / 58);
-    const gained = Math.round(state.mission.ringBonus * (0.65 + centred * 0.7));
+    // Threading the middle of the hoop is the skill shot: a centred pass
+    // (within ~14 m of the hub) starts/continues a streak worth up to +100,
+    // an off-centre clip resets it. The flash names the tier so the pilot
+    // learns what "good" felt like instead of just watching the score tick.
+    const perfect = centred >= 0.75;
+    state.ringStreak = perfect ? (state.ringStreak || 0) + 1 : 0;
+    if (perfect) state.perfectRings = (state.perfectRings || 0) + 1;
+    const streakBonus = Math.min(100, state.ringStreak * 25);
+    const gained = Math.round(state.mission.ringBonus * (0.65 + centred * 0.7)) + streakBonus;
     state.score += gained; state.ringIndex++;
-    state.flash = `RING ${state.ringIndex}/${RING_ROUTE.length}  +${gained}`;
-    state.flashUntil = state.elapsed + 2.2; state.events.push('ring');
+    state.bestRing = Math.max(state.bestRing || 0, gained);
+    const tier = perfect ? 'PERFECT' : centred >= 0.4 ? 'CLEAN' : 'CLIPPED';
+    state.flash = `${tier} RING ${state.ringIndex}/${RING_ROUTE.length}  +${gained}`
+      + (state.ringStreak > 1 ? `  STREAK ×${state.ringStreak}` : '');
+    state.flashUntil = state.elapsed + 2.2;
+    state.events.push(perfect ? 'perfect' : 'ring');
     if (state.ringIndex >= RING_ROUTE.length) state.flash = 'ALL RINGS CLEAR — LAND ON RUNWAY 36';
   }
 }
@@ -57,12 +70,25 @@ function checkGround(state) {
   const onRunway = Math.abs(p.x - RUNWAY.x) < RUNWAY.halfWidth && p.z > RUNWAY.z0 && p.z < RUNWAY.z1;
   const aligned = Math.abs(wrapAngle(p.heading)) < 0.22 || Math.abs(Math.abs(wrapAngle(p.heading)) - Math.PI) < 0.22;
   if (onRunway && aligned && p.gear && p.speed < 98 && p.vertical > -9 && Math.abs(p.bank) < 0.28) {
+    // Snapshot the touchdown itself on first contact: pitch (and therefore
+    // vertical speed) decays during the rollout, so judging smoothness at
+    // taxi speed would flatter every arrival. Score what the wheels felt.
+    if (!p.onGround) {
+      state.touchdown = { vertical: p.vertical, offset: p.x, speed: p.speed };
+      state.events.push('touchdown');
+    }
     p.y = floor + 7; p.onGround = true; p.pitch *= 0.9;
-    p.speed = Math.max(0, p.speed - 26 * 0.016);
+    // Rollout braking in knots/second against real dt (the old fixed
+    // per-frame step made stopping distance depend on frame rate), and
+    // easing off the throttle genuinely shortens the roll.
+    const dt = state.lastDt || 0.016;
+    p.speed = Math.max(0, p.speed - (10 + (1 - p.throttle) * 18) * dt);
     if (p.speed < 18) {
       const ringsDone = state.ringIndex >= RING_ROUTE.length;
       const fuelBonus = Math.round(p.fuel * 18);
-      const smooth = Math.round(clamp(600 - Math.abs(p.vertical) * 45 - Math.abs(p.x) * 6, 80, 600));
+      const td = state.touchdown || { vertical: p.vertical, offset: p.x };
+      const smooth = Math.round(clamp(600 - Math.abs(td.vertical) * 45 - Math.abs(td.offset) * 6, 80, 600));
+      state.landing = { fuelBonus, smooth, completion: ringsDone ? 1200 : 0 };
       state.score += fuelBonus + smooth + (ringsDone ? 1200 : 0);
       finish(state, ringsDone, ringsDone
         ? `Textbook arrival. Fuel bonus ${fuelBonus}, smoothness ${smooth}.`

@@ -18,8 +18,16 @@ export function drawHud(ctx, state, time) {
   label(ctx, 'ALTITUDE', 42, 122, 15); label(ctx, `${Math.max(0, Math.round(p.y * 3.28)).toLocaleString()} FT`, 42, 164, 34, '#fff', 'left', 900);
   label(ctx, `VS ${p.vertical >= 0 ? '+' : ''}${Math.round(p.vertical * 197)} FPM`, 42, 192, 14, p.vertical < -8 ? COLORS.warn : COLORS.good);
   label(ctx, 'AIRSPEED', 1238, 122, 15, COLORS.cyan, 'right');
-  label(ctx, `${Math.round(p.speed)} KT`, 1238, 164, 34, p.stalled ? COLORS.bad : '#fff', 'right', 900);
-  label(ctx, p.stalled ? '⚠ STALL — NOSE DOWN' : `THR ${Math.round(p.throttle * 100)}%`, 1238, 192, 14, p.stalled ? COLORS.bad : COLORS.good, 'right');
+  // Warn before the stall, not just in it: within 10 kt of the (flap-aware)
+  // stall speed the block turns amber and names the margin left.
+  const stallSpeed = p.flaps ? 48 : 58;
+  const nearStall = !p.stalled && !p.onGround && p.speed < stallSpeed + 10;
+  label(ctx, `${Math.round(p.speed)} KT`, 1238, 164, 34,
+    p.stalled ? COLORS.bad : nearStall ? COLORS.warn : '#fff', 'right', 900);
+  label(ctx, p.stalled ? '⚠ STALL — NOSE DOWN'
+    : nearStall ? `NEAR STALL · ${Math.max(0, Math.round(p.speed - stallSpeed))} KT MARGIN`
+    : `THR ${Math.round(p.throttle * 100)}%`, 1238, 192, 14,
+    p.stalled ? COLORS.bad : nearStall ? COLORS.warn : COLORS.good, 'right');
   label(ctx, 'HEADING', 640, 104, 14, COLORS.cyan, 'center');
   label(ctx, `${String(hdg).padStart(3, '0')}°`, 640, 142, 36, '#fff', 'center', 900);
   drawMission(ctx, state);
@@ -52,7 +60,10 @@ function drawMission(ctx, state) {
   label(ctx, state.mission.name, 42, 252, 16, COLORS.amber, 'left', 900);
   label(ctx, `RINGS  ${state.ringIndex} / ${RING_ROUTE.length}`, 42, 282, 20, '#fff', 'left', 900);
   const left = Math.max(0, state.mission.timeLimit - state.elapsed);
-  label(ctx, `SCORE ${state.score.toLocaleString()}   TIME ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`, 42, 310, 15, COLORS.cyan);
+  label(ctx, `SCORE ${state.score.toLocaleString()}   TIME ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, '0')}`,
+    42, 310, 15, left < 30 ? COLORS.bad : left < 60 ? COLORS.warn : COLORS.cyan);
+  if (state.ringStreak > 1)
+    label(ctx, `PERFECT STREAK ×${state.ringStreak}`, 306, 252, 14, COLORS.good, 'right', 900);
   // Ring pips.
   RING_ROUTE.forEach((_, i) => {
     ctx.fillStyle = i < state.ringIndex ? COLORS.good : i === state.ringIndex ? COLORS.amber : '#31586b';
@@ -124,11 +135,19 @@ function drawTargetArrow(ctx, state) {
   const bearing = Math.atan2(target.x - p.x, target.z - p.z);
   let rel = bearing - p.heading; rel = Math.atan2(Math.sin(rel), Math.cos(rel));
   const dist = Math.round(Math.hypot(target.x - p.x, target.z - p.z));
-  panel(ctx, 24, 342, 300, 48, 24);
-  ctx.save(); ctx.translate(62, 366); ctx.rotate(rel);
-  ctx.fillStyle = COLORS.amber; ctx.beginPath();
+  // Bearing alone leaves the pilot guessing vertically; rings sit anywhere
+  // from 185 m to 440 m, so call the altitude delta and, inside 200 m,
+  // whether the nose is actually lined up on the hub.
+  const dy = Math.round(target.y - p.y);
+  const climb = Math.abs(dy) < 12 ? 'LEVEL' : dy > 0 ? `▲ CLIMB ${dy} m` : `▼ DESCEND ${-dy} m`;
+  const linedUp = dist < 200 && Math.abs(rel) < 0.12 && Math.abs(dy) < 25;
+  panel(ctx, 24, 342, 300, 66, 24);
+  ctx.save(); ctx.translate(62, 375); ctx.rotate(rel);
+  ctx.fillStyle = linedUp ? COLORS.good : COLORS.amber; ctx.beginPath();
   ctx.moveTo(0, -15); ctx.lineTo(9, 10); ctx.lineTo(0, 4); ctx.lineTo(-9, 10); ctx.fill(); ctx.restore();
-  label(ctx, `${target.name} · ${dist} m`, 92, 373, 17, '#fff', 'left', 900);
+  label(ctx, `${target.name} · ${dist} m`, 92, 370, 17, '#fff', 'left', 900);
+  label(ctx, linedUp ? '● LINED UP — HOLD IT' : climb, 92, 394, 14,
+    linedUp ? COLORS.good : Math.abs(dy) < 12 ? COLORS.good : COLORS.warn, 'left', 900);
 }
 export function drawTitle(ctx, state, time) {
   ctx.fillStyle = 'rgba(3,18,28,.42)'; ctx.fillRect(0, 0, 1280, 720);
@@ -152,16 +171,42 @@ export function drawTitle(ctx, state, time) {
 }
 export function drawDebrief(ctx, state) {
   ctx.fillStyle = 'rgba(3,18,28,.48)'; ctx.fillRect(0, 0, 1280, 720);
-  panel(ctx, 320, 150, 640, 420, 28);
-  label(ctx, state.won ? '★ SORTIE COMPLETE ★' : 'SORTIE OVER', 640, 232, 48,
+  panel(ctx, 300, 118, 680, 484, 28);
+  label(ctx, state.won ? '★ SORTIE COMPLETE ★' : 'SORTIE OVER', 640, 196, 48,
     state.won ? COLORS.good : COLORS.coral, 'center', 900);
-  label(ctx, state.mission.name, 640, 272, 20, COLORS.amber, 'center', 900);
-  wrap(ctx, state.reason, 640, 322, 540, 21, '#eafcff');
-  label(ctx, `RINGS ${state.ringIndex}/${RING_ROUTE.length}`, 500, 430, 22, '#fff', 'center', 900);
-  label(ctx, `FUEL ${Math.round(state.plane.fuel)}%`, 640, 430, 22, '#fff', 'center', 900);
-  label(ctx, `TIME ${Math.floor(state.elapsed / 60)}:${String(Math.floor(state.elapsed % 60)).padStart(2, '0')}`, 780, 430, 22, '#fff', 'center', 900);
-  label(ctx, `SCORE  ${state.score.toLocaleString()}`, 640, 488, 40, COLORS.amber, 'center', 900);
-  label(ctx, 'ENTER / R — FLY AGAIN      T — TITLE', 640, 536, 19, COLORS.good, 'center', 900);
+  label(ctx, state.mission.name, 640, 234, 20, COLORS.amber, 'center', 900);
+  wrap(ctx, state.reason, 640, 282, 560, 21, '#eafcff');
+  label(ctx, `RINGS ${state.ringIndex}/${RING_ROUTE.length}`, 470, 368, 22, '#fff', 'center', 900);
+  label(ctx, `FUEL ${Math.round(state.plane.fuel)}%`, 640, 368, 22, '#fff', 'center', 900);
+  label(ctx, `TIME ${Math.floor(state.elapsed / 60)}:${String(Math.floor(state.elapsed % 60)).padStart(2, '0')}`, 810, 368, 22, '#fff', 'center', 900);
+  // Where the points came from, so a replay has a target: centred rings,
+  // the fuel you brought home, and how gently the wheels met Runway 36.
+  const land = state.landing || { fuelBonus: 0, smooth: 0, completion: 0 };
+  const rows = [
+    [`Perfect rings ${state.perfectRings || 0} · best ring +${(state.bestRing || 0).toLocaleString()}`, ''],
+    ['Landing smoothness', land.smooth ? `+${land.smooth}` : '—'],
+    ['Fuel brought home', land.fuelBonus ? `+${land.fuelBonus}` : '—'],
+    ['Full-route completion', land.completion ? `+${land.completion.toLocaleString()}` : '—']
+  ];
+  rows.forEach(([name, value], i) => {
+    const y = 408 + i * 30;
+    label(ctx, name, 400, y, 17, '#bfefff');
+    label(ctx, value, 880, y, 17, COLORS.amber, 'right', 900);
+  });
+  // Grade against what the sortie can pay: nine centred rings at full
+  // bonus plus a clean arrival is the S bar; partial runs grade down.
+  const par = state.mission.ringBonus * 1.35 * RING_ROUTE.length + 1800;
+  const grade = !state.won ? '—'
+    : state.score >= par * 0.92 ? 'S' : state.score >= par * 0.78 ? 'A'
+    : state.score >= par * 0.62 ? 'B' : 'C';
+  label(ctx, `SCORE  ${state.score.toLocaleString()}`, 590, 562, 40, COLORS.amber, 'center', 900);
+  if (grade !== '—') {
+    ctx.beginPath(); ctx.arc(838, 548, 30, 0, 7);
+    ctx.fillStyle = grade === 'S' ? COLORS.amber : 'rgba(10,54,72,.95)'; ctx.fill();
+    ctx.strokeStyle = COLORS.panelLine; ctx.lineWidth = 2; ctx.stroke();
+    label(ctx, grade, 838, 562, 36, grade === 'S' ? '#17303d' : '#fff', 'center', 900);
+  }
+  label(ctx, 'ENTER / R — FLY AGAIN      T — TITLE', 640, 592, 18, COLORS.good, 'center', 900);
 }
 function wrap(ctx, text, x, y, maxW, size, color) {
   ctx.font = `700 ${size}px Verdana`; ctx.fillStyle = color; ctx.textAlign = 'center';
